@@ -118,3 +118,19 @@ docker compose exec kafka /opt/kafka/bin/kafka-<file_of_what_you_want_to_do>.sh 
 9. Describe group <`triage-test`>
   docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh \
   --bootstrap-server localhost:9092 --describe --group triage-test
+
+
+Postgres DB
+Clean database for fresh run
+
+docker compose exec postgres psql -U lighthouse -d lighthouse -c "TRUNCATE raw_messages;"
+
+
+Gotcha's:
+    --group in cli is group.id in pythin consumer config object
+
+**LH-203:**
+`replay_count (src/reply.py L49 & L54):` a message bouncing between the consumer and the replay script forever
+
+**LH-204:**
+`consumer lag:` measures the remaining events left to read from what the producer ingested

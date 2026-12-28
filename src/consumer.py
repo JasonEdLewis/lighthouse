@@ -1,29 +1,71 @@
-"""Store every resident message in Postgres. Commit the offset only after the row is saved."""
+"""Message store consumer: idempotent writes, bad messages to a dead-letter queue."""
 import json
 
 import psycopg2
-from confluent_kafka import Consumer, KafkaError
+from confluent_kafka import Consumer, KafkaError, Producer
 
 from config import KAFKA_BOOTSTRAP, PG, TOPIC_MESSAGES
 
+TOPIC_DLQ = f"{TOPIC_MESSAGES}.dlq"
+REQUIRED = ("event_id", "resident_id", "body")
+
 consumer = Consumer({
     "bootstrap.servers": KAFKA_BOOTSTRAP,
-    "group.id": "message-store-01",
-    "auto.offset.reset": "earliest",   # only used when the group has no committed offsets
-    "enable.auto.commit": False,        # we decide when an offset is committed
+    "group.id": "message-store",
+    "auto.offset.reset": "earliest",
+    "enable.auto.commit": False,
 })
 consumer.subscribe([TOPIC_MESSAGES])
-
+dlq = Producer({"bootstrap.servers": KAFKA_BOOTSTRAP})
 conn = psycopg2.connect(**PG)
 cur = conn.cursor()
 
 INSERT = """
     INSERT INTO raw_messages (event_id, resident_id, community, channel, body, received_at)
     VALUES (%s, %s, %s, %s, %s, %s)
+    ON CONFLICT (event_id) DO NOTHING
 """
 
+
+def send_to_dlq(msg, reason: str) -> None:
+    """Forward the original bytes untouched, plus where they came from and why they failed."""
+    headers = (msg.headers() or []) + [
+        ("original_topic", msg.topic().encode()),
+        ("original_partition", str(msg.partition()).encode()),
+        ("original_offset", str(msg.offset()).encode()),
+        ("error_reason", reason.encode()),
+    ]
+    dlq.produce(topic=TOPIC_DLQ, key=msg.key(), value=msg.value(), headers=headers)
+    dlq.flush()
+
+
+def process(msg) -> tuple[dict | None, str | None]:
+    """Return (event, None) on success or (None, reason) on failure. Never raises."""
+    try:
+        event = json.loads((msg.value() or b"").decode())
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        return None, f"json_parse_error: {e}"
+    if not isinstance(event, dict):
+        return None, "not_a_json_object"
+
+    missing = [f for f in REQUIRED if not event.get(f)]
+    if missing:
+        return None, f"missing_fields: {', '.join(missing)}"
+
+    try:
+        cur.execute(INSERT, (
+            event["event_id"], event["resident_id"], event.get("community"),
+            event.get("channel"), event["body"], event.get("received_at"),
+        ))
+        conn.commit()
+    except psycopg2.Error as e:
+        conn.rollback()            # a failed transaction must be rolled back before the next insert
+        return None, f"db_error: {(e.pgerror or str(e)).strip()}"
+    return event, None
+
+
 if __name__ == "__main__":
-    print("Consuming resident.messages... Ctrl+C to stop")
+    print("Consuming resident.messages (DLQ on)... Ctrl+C to stop")
     try:
         while True:
             msg = consumer.poll(1.0)
@@ -34,16 +76,15 @@ if __name__ == "__main__":
                     print(f"ERROR: {msg.error()}")
                 continue
 
-            event = json.loads(msg.value().decode())
-            cur.execute(INSERT, (
-                event["event_id"], event["resident_id"], event["community"],
-                event["channel"], event["body"], event["received_at"],
-            ))
-            conn.commit()        # 1. the row is safe in Postgres
-            consumer.commit()    # 2. only then tell Kafka we're done with this offset
-            print(f"SAVED {event['resident_id']} [p={msg.partition()} o={msg.offset()}] {event['body'][:50]}")
+            event, error = process(msg)
+            if error:
+                send_to_dlq(msg, error)
+                print(f"DLQ  [p={msg.partition()} o={msg.offset()}] {error[:70]}")
+            else:
+                print(f"SAVED {event['resident_id']} [p={msg.partition()} o={msg.offset()}]")
+            consumer.commit()        # good or bad, this message is handled
     except KeyboardInterrupt:
         print("Shutting down...")
     finally:
-        consumer.close()         # leave the group cleanly so the rebalance is immediate
+        consumer.close()
         conn.close()

@@ -20,11 +20,31 @@ producer = Producer({"bootstrap.servers": KAFKA_BOOTSTRAP})
 
 
 def header_dict(msg) -> dict:
+    """Return a Kafka message's headers as a dict of decoded strings.
+
+    Args:
+        msg: A Kafka message.
+
+    Returns:
+        Header names mapped to their UTF-8 values (``""`` for empty headers). If a
+        name repeats, the last value wins.
+    """
     return {k: (v or b"").decode() for k, v in (msg.headers() or [])}
 
 
 def try_fix(raw: bytes, reason: str) -> dict | None:
-    """Return a repaired event, or None if a human needs to look at it."""
+    """Return a repaired event, or None if a human needs to look at it.
+
+    Only bad timestamps are fixed, by clearing ``received_at``. Unparseable or
+    incomplete messages are left for a person.
+
+    Args:
+        raw: The original message bytes from the DLQ.
+        reason: The ``error_reason`` header set by the consumer.
+
+    Returns:
+        The repaired event dict, or ``None`` if it can't be fixed automatically.
+    """
     if reason.startswith("db_error") and "timestamp" in reason.lower():
         event = json.loads(raw)
         event["received_at"] = None      # unknown time beats a lost message

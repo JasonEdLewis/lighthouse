@@ -60,7 +60,12 @@ TEMPLATES = {
 
 
 def slots() -> dict:
-    """Random values for every placeholder. str.format ignores the ones a template doesn't use."""
+    """Random values for every placeholder. str.format ignores the ones a template doesn't use.
+
+    Returns:
+        A dict mapping each template placeholder (``room``, ``unit``, ``date``, ...) to a
+        randomly chosen value, drawn from the seeded ``random`` and ``Faker`` generators.
+    """
     return {
         "room": random.choice(["kitchen", "bathroom", "bedroom", "living room"]),
         "temp": random.randint(48, 58),
@@ -80,7 +85,15 @@ def slots() -> dict:
 
 
 def add_noise(text: str) -> str:
-    """Real messages are messy: some lowercase, some typos."""
+    """Real messages are messy: some lowercase, some typos.
+
+    Args:
+        text: A clean message body.
+
+    Returns:
+        The text, lowercased about 30% of the time and with the first "the " turned
+        into "teh " about 15% of the time.
+    """
     if random.random() < 0.3:
         text = text.lower()
     if random.random() < 0.15:
@@ -89,6 +102,14 @@ def add_noise(text: str) -> str:
 
 
 def main(n: int = 500) -> None:
+    """Generate ``n`` labeled messages and write them to ``data/messages.jsonl``.
+
+    Each line is one JSON object with a message id, resident, community, channel, the
+    noisy body, and the true ``label_category`` / ``label_urgency`` for evaluation.
+
+    Args:
+        n: Number of messages to generate.
+    """
     residents = [f"res_{i:04d}" for i in range(1, 121)]
     keys = list(TEMPLATES)
     rows = []

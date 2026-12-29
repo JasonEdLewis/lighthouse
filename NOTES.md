@@ -134,3 +134,10 @@ Gotcha's:
 
 **LH-204:**
 `consumer lag:` measures the remaining events left to read from what the producer ingested
+
+
+**LH-304:**
+`Literal` : src/triage.py L11 & L13 
+Saying “return valid JSON” in the prompt is only a request, and the model can ignore it. The Literal types are a check your code runs on every answer, so a made-up category like “plumbing” fails and never reaches Dana’s dashboard. The exact error then goes back to the model, which fixes that one field on the retry.
+
+`Literal` only accepts an exact match, so “Maintenance” or “Emergency” fails validation. The error then goes back to the model, which retries with the lowercase value.

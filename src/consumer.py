@@ -28,7 +28,15 @@ INSERT = """
 
 
 def send_to_dlq(msg, reason: str) -> None:
-    """Forward the original bytes untouched, plus where they came from and why they failed."""
+    """Forward the original bytes untouched, plus where they came from and why they failed.
+
+    The value and key are copied as-is so nothing is lost; the original topic, partition,
+    offset and failure reason are appended as headers so the DLQ replay can decide what to do.
+
+    Args:
+        msg: The Kafka message that could not be stored.
+        reason: Short machine-readable reason, e.g. ``"json_parse_error: ..."``.
+    """
     headers = (msg.headers() or []) + [
         ("original_topic", msg.topic().encode()),
         ("original_partition", str(msg.partition()).encode()),
@@ -40,7 +48,20 @@ def send_to_dlq(msg, reason: str) -> None:
 
 
 def process(msg) -> tuple[dict | None, str | None]:
-    """Return (event, None) on success or (None, reason) on failure. Never raises."""
+    """Return (event, None) on success or (None, reason) on failure. Never raises.
+
+    Parses the message as JSON, checks the required fields, and inserts it into
+    ``raw_messages``. The insert uses ``ON CONFLICT DO NOTHING``, so a redelivered
+    message is a no-op rather than a duplicate row.
+
+    Args:
+        msg: A Kafka message from ``resident.messages``.
+
+    Returns:
+        ``(event, None)`` if the event was stored (or already existed), otherwise
+        ``(None, reason)`` where reason starts with ``json_parse_error``,
+        ``not_a_json_object``, ``missing_fields`` or ``db_error``.
+    """
     try:
         event = json.loads((msg.value() or b"").decode())
     except (json.JSONDecodeError, UnicodeDecodeError) as e:

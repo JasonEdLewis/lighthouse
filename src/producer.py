@@ -11,7 +11,12 @@ producer = Producer({"bootstrap.servers": KAFKA_BOOTSTRAP})
 
 
 def delivery_report(err, msg):
-    """Called by poll()/flush() once the broker confirms (or rejects) a message."""
+    """Called by poll()/flush() once the broker confirms (or rejects) a message.
+
+    Args:
+        err: A ``KafkaError`` if delivery failed, otherwise ``None``.
+        msg: The delivered (or failed) message.
+    """
     if err:
         print(f"FAILED: {err}")
     else:
@@ -19,6 +24,17 @@ def delivery_report(err, msg):
 
 
 def to_event(row: dict) -> dict:
+    """Turn a generated inbox row into a ``message.received`` event.
+
+    The labels are dropped, ``message_id`` becomes ``event_id`` (the idempotency key),
+    and ``received_at`` is stamped with the current UTC time.
+
+    Args:
+        row: One record from ``data/messages.jsonl``.
+
+    Returns:
+        The event dict to publish on ``resident.messages``.
+    """
     return {
         "event_id": row["message_id"],
         "event_type": "message.received",
